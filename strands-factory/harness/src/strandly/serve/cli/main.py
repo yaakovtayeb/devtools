@@ -205,6 +205,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="job category senior or above (--no-senior-plus clears it); omitted keeps the stored flag",
     )
     p_add.add_argument(
+        "--admin",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="portal administrator (--no-admin clears it); omitted keeps the stored flag",
+    )
+    p_add.add_argument(
         "--disabled", action="store_true", help="store the row but let it authorize nothing"
     )
     p_senior = people_sub.add_parser(
@@ -212,6 +218,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_senior.add_argument("github_logins", nargs="+", help="GitHub logins of existing rows")
     p_senior.add_argument("--off", action="store_true", help="clear the flag instead")
+    p_set_admin = people_sub.add_parser(
+        "set-admin", help="make people portal administrators by GitHub login (changes nothing else on the row)"
+    )
+    p_set_admin.add_argument("github_logins", nargs="+", help="GitHub logins of existing rows")
+    p_unset_admin = people_sub.add_parser("unset-admin", help="remove the portal administrator flag")
+    p_unset_admin.add_argument("github_logins", nargs="+", help="GitHub logins of existing rows")
     p_remove = people_sub.add_parser("remove", help="delete a person")
     p_remove.add_argument("person_id")
 
@@ -273,9 +285,13 @@ def _people_command(args: argparse.Namespace) -> int:
                 # Replacing a row keeps its portal-user binding, as the people-admin UI does: an
                 # edit of a name or role must not silently move a person's portal runs to team memory.
                 cognito_sub = _stored_cognito_sub(client, table, args.person_id)
-            senior_plus = args.senior_plus
-            if senior_plus is None:  # like the portal binding: a replaced row keeps its flag
-                senior_plus = _stored_item(client, table, args.person_id).get("senior_plus") == {"BOOL": True}
+            senior_plus, portal_admin = args.senior_plus, args.admin
+            if senior_plus is None or portal_admin is None:  # like the binding: a replaced row keeps its flags
+                stored_item = _stored_item(client, table, args.person_id)
+                if senior_plus is None:
+                    senior_plus = stored_item.get("senior_plus") == {"BOOL": True}
+                if portal_admin is None:
+                    portal_admin = stored_item.get("portal_admin") == {"BOOL": True}
             stored = people.upsert_person(
                 client,
                 table,
@@ -288,6 +304,7 @@ def _people_command(args: argparse.Namespace) -> int:
                     enabled=not args.disabled,
                     cognito_sub=cognito_sub,
                     senior_plus=senior_plus,
+                    portal_admin=portal_admin,
                 ),
             )
         except ValueError as e:
@@ -302,6 +319,15 @@ def _people_command(args: argparse.Namespace) -> int:
             print(f"people set-senior-plus: {e}", file=sys.stderr)
             return 1
         print(json.dumps({"senior_plus": not args.off, "person_ids": updated}, indent=2))
+        return 0
+    if args.people_command in ("set-admin", "unset-admin"):
+        admin = args.people_command == "set-admin"
+        try:
+            updated = people.set_portal_admin(client, table, args.github_logins, admin=admin)
+        except ValueError as e:
+            print(f"people {args.people_command}: {e}", file=sys.stderr)
+            return 1
+        print(json.dumps({"portal_admin": admin, "person_ids": updated}, indent=2))
         return 0
     people.remove_person(client, table, args.person_id)
     print(f"removed {args.person_id}")

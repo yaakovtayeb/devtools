@@ -21,6 +21,7 @@ from .common import (
     RUN_LEDGER_GSI,
     SESSION_TITLE_KEY_PREFIX,
     Naming,
+    benchmark_statements,
     memory_arn,
     pr_review_memory_arn,
     sandbox_ttl_statements,
@@ -160,6 +161,10 @@ class RuntimeIamStack(Stack):
                 ))
             # Audio attachments the model cannot hear: Amazon Transcribe jobs over those uploads.
             statements.extend(transcription_statements(session_bucket, naming, self.region, self.account))
+            # Benchmark capture (strandly.bench): the benchmarks table and artifact prefixes.
+            statements.extend(benchmark_statements(
+                    session_bucket, naming, self.region, self.account, retag=False
+                ))
         if config_secret_arn:
             # Let the runtime read the config secret at startup (Config.load with STRANDLY_SECRETS_ARN)
             # so rotating the GitHub token / backend ids is a secret update — no runtime redeploy. The

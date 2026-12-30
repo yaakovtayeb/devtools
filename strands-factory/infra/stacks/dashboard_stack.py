@@ -40,6 +40,7 @@ from .common import (
     SESSION_TITLE_KEY_PREFIX,
     WORK_PRODUCT_SESSION_GSI,
     Naming,
+    benchmark_statements,
     dynamodb_table_arn,
     schedules_cap_environment,
     session_store_statements,
@@ -97,6 +98,7 @@ class DashboardStack(Stack):
         self._schedules_enabled = schedules_enabled
         self._schedules_cap = schedules_cap_environment(schedules_max_active)
         self._actions = actions
+        self._portal_identity: dict[str, object] = dict(portal_identity or {})
         # Chat attachments go from the browser straight to this bucket (presigned POST).
         self._upload_origin = f"https://{naming.session_bucket(self.account)}.s3.{self.region}.amazonaws.com"
         # The Vite dev server origins (web-next uses 5174; 5173 is Vite's default). They are Cognito
@@ -465,6 +467,17 @@ class DashboardStack(Stack):
         ):
             fn.add_to_role_policy(statement)
 
+        # Benchmarks (benchmarks_api.py): the table, the artifact prefixes (archive retags them),
+        # and the repos capture may clone (the profile's managed_repositories).
+        fn.add_environment("STRANDLY_BENCHMARKS_TABLE", naming.benchmarks_table)
+        fn.add_environment(
+            "STRANDLY_BENCH_REPOS", ",".join(self._portal_identity.get("managedRepositories") or [])
+        )
+        for statement in benchmark_statements(
+            session_bucket, naming, self.region, self.account, retag=True
+        ):
+            fn.add_to_role_policy(statement)
+
         # Chat is gated on a deployed runtime arn: when provided, the read Lambda may also invoke
         # the AgentCore runtime (fire-and-forget launch + poll) so the portal's chat can continue a
         # session. Scoped to the one runtime (+ its sessions). Unset it and the chat routes 503.
@@ -526,6 +539,17 @@ class DashboardStack(Stack):
                 methods=[apigw.HttpMethod.GET],
                 integration=integration,
                 authorizer=authorizer,
+            )
+        # Benchmarks: reads for every signed-in user, writes checked for portal_admin in the handler.
+        for path in ("/api/benchmarks", "/api/benchmarks/{task_id}", "/api/benchmark-runs",
+                     "/api/benchmark-runs/{run_id}"):
+            http_api.add_routes(
+                path=path, methods=[apigw.HttpMethod.GET], integration=integration, authorizer=authorizer
+            )
+        for path in ("/api/benchmarks", "/api/benchmarks/{task_id}/archive",
+                     "/api/benchmarks/{task_id}/restore", "/api/benchmark-runs"):
+            http_api.add_routes(
+                path=path, methods=[apigw.HttpMethod.POST], integration=integration, authorizer=authorizer
             )
         # Session title rename.
         http_api.add_routes(
@@ -817,6 +841,9 @@ _ROOT = Path(__file__).resolve().parents[2]
 _SHARED_MODULES = (
     "strandly/core/constants.py", "strandly/core/uploads.py", "strandly/ops/__init__.py",
     "strandly/ops/people.py", "strandly/ops/session_search.py", "strandly/ops/session_titles.py",
+    # Benchmarks (benchmarks_api.py): stdlib at import; boto3 only inside BenchStore.
+    "strandly/bench/__init__.py", "strandly/bench/model.py", "strandly/bench/paths.py",
+    "strandly/bench/eligibility.py", "strandly/bench/store.py",
 )
 
 

@@ -357,10 +357,11 @@ class _FakePeopleDdb:
 
     def update_item(self, TableName, Key, UpdateExpression, ConditionExpression, ExpressionAttributeValues=None):
         row = self.rows[Key["person_id"]["S"]]  # KeyError stands in for the failed condition
-        if UpdateExpression.startswith("SET senior_plus"):
-            row["senior_plus"] = ExpressionAttributeValues[":t"]
+        verb, attr = UpdateExpression.split()[:2]
+        if verb == "SET":
+            row[attr] = ExpressionAttributeValues[":t"]
         else:
-            row.pop("senior_plus", None)
+            row.pop(attr, None)
 
     def query(self, **kw):
         attr = kw["ExpressionAttributeNames"]["#k"]
@@ -432,6 +433,32 @@ def test_people_set_senior_flags_by_login_and_keeps_the_rest_of_the_row(people_d
     capsys.readouterr()
     assert main(["people", "set-senior-plus", "alice", "nobody"]) == 1
     assert "nobody" in capsys.readouterr().err and "senior_plus" not in people_ddb.rows["alice"]
+
+
+def test_people_set_and_unset_admin_by_login_and_keeps_the_rest_of_the_row(people_ddb, capsys, monkeypatch):
+    import json
+
+    from strandly.serve.cli.main import main
+
+    monkeypatch.setenv("STRANDLY_PEOPLE_TABLE", "strandly-dev-people")
+    monkeypatch.setenv("AWS_REGION", "us-west-2")
+    assert main(["people", "add", "alice", "--github", "alice", "--role", "maintainer", "--senior-plus"]) == 0
+    capsys.readouterr()
+    assert main(["people", "set-admin", "@Alice"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"portal_admin": True, "person_ids": ["alice"]}
+    row = people_ddb.rows["alice"]
+    assert row["portal_admin"] == {"BOOL": True} and row["senior_plus"] == {"BOOL": True}
+    assert main(["people", "add", "alice", "--github", "alice", "--name", "Alice"]) == 0  # no flag: kept
+    assert people_ddb.rows["alice"]["portal_admin"] == {"BOOL": True}
+    assert main(["people", "unset-admin", "alice"]) == 0
+    assert "portal_admin" not in people_ddb.rows["alice"]
+    capsys.readouterr()
+    assert main(["people", "set-admin", "alice", "nobody"]) == 1
+    assert "nobody" in capsys.readouterr().err and "portal_admin" not in people_ddb.rows["alice"]
+    assert main(["people", "add", "alice", "--github", "alice", "--admin"]) == 0
+    assert people_ddb.rows["alice"]["portal_admin"] == {"BOOL": True}
+    assert main(["people", "add", "alice", "--github", "alice", "--no-admin"]) == 0
+    assert "portal_admin" not in people_ddb.rows["alice"]
 
 
 def test_people_add_rejects_a_person_without_identities(people_ddb, capsys, monkeypatch):

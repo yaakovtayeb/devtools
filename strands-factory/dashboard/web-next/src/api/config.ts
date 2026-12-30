@@ -35,7 +35,7 @@ let cached: RuntimeConfig | null = null;
 /** Load config once (runtime /config.json over env defaults). Never throws — falls back to mock. */
 export async function loadConfig(): Promise<RuntimeConfig> {
   if (cached) return cached;
-  const mockIdentity: PortalIdentity = { agentLogin: "example-agent", githubOrgs: ["example-org"], maintainersOrg: "example-org", maintainersTeamSlug: "maintainers" };
+  const mockIdentity: PortalIdentity = { agentLogin: "example-agent", githubOrgs: ["example-org"], maintainersOrg: "example-org", maintainersTeamSlug: "maintainers", managedRepositories: ["example-org/example-repo"] };
   const base: RuntimeConfig = {
     dataSource: ENV_DATA_SOURCE,
     portalIdentity: ENV_DATA_SOURCE === "mock" ? mockIdentity : {},

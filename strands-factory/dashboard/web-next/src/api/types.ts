@@ -432,6 +432,113 @@ export interface ScheduleRuns {
   complete: boolean;
 }
 
+// --- Benchmarks (GET/POST /api/benchmarks*, /api/benchmark-runs*; spec tasks/005) ----------------
+
+export type BenchStatus = "queued" | "capturing" | "validating" | "ready" | "invalid";
+
+export interface BenchCounts {
+  tests?: number;
+  f2p?: number;
+  p2p?: number;
+  flaky?: number;
+}
+
+/** The list slice of a task version (`strandly.bench.store.summarize`). */
+export interface BenchVersionSummary {
+  task_id: string;
+  version: number;
+  repo: string;
+  pr_number: number;
+  pr_url?: string;
+  issue_number?: number;
+  title?: string;
+  status: BenchStatus;
+  invalid_reason?: string;
+  counts?: BenchCounts;
+  warnings?: string[];
+  created_by?: string;
+  created_at: string;
+  updated_at?: string;
+  merged_at?: string;
+}
+
+/** A full version record (GET /api/benchmarks/{task_id}). Test lists are inline when small. */
+export interface BenchVersion extends BenchVersionSummary {
+  interface_notes?: string;
+  artifacts_prefix?: string;
+  base_commit?: string;
+  merge_commit_sha?: string;
+  pr_head_sha?: string;
+  test_files?: string[];
+  source_files?: string[];
+  f2p?: string[];
+  p2p?: string[];
+  flaky_excluded?: string[];
+  tests_inline?: boolean;
+  test_path_rules?: string[];
+  setup_steps?: string[];
+  test_commands?: { suite: string; command: string; junit: string }[];
+}
+
+export interface BenchTaskSummary {
+  task_id: string;
+  repo: string;
+  pr_number: number;
+  latest_version: number;
+  created_at: string;
+  updated_at?: string;
+  archived_at?: string;
+  archived_by?: string;
+  latest: BenchVersionSummary | null;
+}
+
+export interface BenchViewer {
+  is_admin: boolean;
+  login?: string | null;
+}
+
+export interface BenchList {
+  items: BenchTaskSummary[];
+  viewer: BenchViewer;
+  /** Test path rules per managed repo (same source as capture). */
+  repos: Record<string, { test_path_rules: string[] }>;
+}
+
+export interface BenchDetail {
+  task: BenchTaskSummary;
+  versions: BenchVersion[];
+  viewer: BenchViewer;
+}
+
+export interface BenchCreateItem {
+  repo: string;
+  pr_number: number;
+  interface_notes?: string;
+}
+
+export interface BenchCreateResult {
+  task_id: string;
+  version: number;
+  status: BenchStatus;
+  invalid_reason?: string;
+}
+
+export interface BenchRunSummary {
+  run_id: string;
+  label?: string;
+  status?: string;
+  created_at?: string;
+  created_by?: string;
+  tasks?: { task_id: string; version: number }[];
+  variants?: { model: string; effort: string }[];
+  trials?: number;
+}
+
+export interface BenchRunList {
+  items: BenchRunSummary[];
+  viewer: BenchViewer;
+}
+
 /**
  * The one interface every view programs against. `live` (src/api/client.ts) and `mock`
  * (src/api/mock.ts) both implement it; src/api/index.ts picks one from RuntimeConfig.dataSource.
@@ -509,4 +616,18 @@ export interface PortalApi {
   previewSchedule(spec: ScheduleSpec & { id?: string }): Promise<SchedulePreview>;
   /** Past runs: the ledger rows of the job's sessions, newest first. */
   listScheduleRuns(id: string, opts?: { days?: number; limit?: number }): Promise<ScheduleRuns>;
+
+  // Benchmarks. Reads are open to every signed-in user; writes reject with ApiError 403 unless the
+  // bound person is a portal admin (`viewer.is_admin` says which, so the page can hide controls).
+  /** Tasks newest first, each with its latest version (`archived` includes archived tasks). */
+  listBenchmarks(opts?: { archived?: boolean }): Promise<BenchList>;
+  /** One task and all its versions, newest first. */
+  getBenchmark(taskId: string): Promise<BenchDetail>;
+  /** Queue the next version of each PR's task and start its capture (admin). */
+  createBenchmarks(items: BenchCreateItem[]): Promise<BenchCreateResult[]>;
+  /** Hide a task (artifacts kept 30 days) / bring it back within that window (admin). */
+  archiveBenchmark(taskId: string): Promise<BenchTaskSummary>;
+  restoreBenchmark(taskId: string): Promise<BenchTaskSummary>;
+  /** Benchmark runs, newest first (the runner arrives in phase 3). */
+  listBenchmarkRuns(): Promise<BenchRunList>;
 }

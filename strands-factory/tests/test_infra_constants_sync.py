@@ -522,3 +522,14 @@ def test_the_portal_records_at_most_the_recording_limit():
     m = re.search(r"^export const MAX_RECORDING_SECONDS = (\d+) \* (\d+);$", voice, re.MULTILINE)
     assert m, "MAX_RECORDING_SECONDS missing from voice.ts"
     assert int(m.group(1)) * int(m.group(2)) == uploads.MAX_RECORDING_SECONDS
+
+
+def test_common_mirrors_the_benchmarks_store():
+    from strandly.bench import model as bench_model
+    from strandly.bench import store as bench_store
+
+    found = _module_constants(_COMMON)
+    assert found["BENCHMARKS_GSI"] == bench_store.GSI_NAME
+    assert found["BENCHMARK_PREFIXES"] == (bench_model.ARTIFACTS_PREFIX, bench_model.RUN_ARTIFACTS_PREFIX)
+    assert found["BENCHMARK_ARCHIVED_TAG"] == (bench_model.ARCHIVED_TAG_KEY, bench_model.ARCHIVED_TAG_VALUE)
+    assert found["BENCHMARK_ARCHIVE_RETENTION_DAYS"] == bench_model.ARCHIVE_RETENTION_DAYS

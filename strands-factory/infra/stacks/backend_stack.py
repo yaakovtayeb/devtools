@@ -164,6 +164,8 @@ class BackendStack(Stack):
             # switches the deployed runtime's short-term session from local files to S3 — without
             # it every cold start would begin an empty conversation.
             "STRANDLY_SESSION_BUCKET": naming.session_bucket(self.account),
+            # Benchmark capture mode (strandly.bench.runtime) reads and writes this table.
+            "STRANDLY_BENCHMARKS_TABLE": naming.benchmarks_table,
             # The metric namespace the deployed runtime emits its EMF under. Every *Lambda* surface
             # gets this wired directly onto its function env (ingress/slack/monitoring stacks), but
             # the AgentCore **runtime** carries only its fixed deploy wiring (AgentRuntimeStack's six

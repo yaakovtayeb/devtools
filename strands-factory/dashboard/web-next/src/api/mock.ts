@@ -5,6 +5,12 @@
  */
 import type { WorkProduct } from "../types/workProduct";
 import type {
+  BenchCreateItem,
+  BenchCreateResult,
+  BenchDetail,
+  BenchList,
+  BenchRunList,
+  BenchTaskSummary,
   ChatEvent,
   ChatLaunch,
   ChatMessage,
@@ -42,6 +48,7 @@ import { ApiError, CursorExpiredError } from "./errors";
 import { presetFor } from "../features/schedules/schedule";
 import { cleanTitle, SESSION_TITLE_MAX_LEN } from "../lib/sessionTitle";
 import { MAX_UPLOAD_BYTES } from "../lib/attachments";
+import { MockBenchmarks } from "./mockBenchmarks";
 
 const delay = (ms = 180) => new Promise((r) => setTimeout(r, ms));
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -597,6 +604,7 @@ function mockScheduleErrors(spec: ScheduleSpec, now: number, original?: Schedule
 }
 
 export class MockApi implements PortalApi {
+  readonly benchmarks = new MockBenchmarks();
   private store: WorkProduct[] = clone(MOCK_WORK_PRODUCTS);
   private history: WorkProduct[] = clone(MOCK_HISTORY);
   // Live chat turns launched this session, keyed by task id (so poll can stream the canned reply).
@@ -970,6 +978,38 @@ export class MockApi implements PortalApi {
         ]
       : [];
     return { runs: runs.slice(0, opts.limit ?? 50), days: opts.days ?? 30, scanned: runs.length, complete: true };
+  }
+
+  // --- Benchmarks (in-memory; see mockBenchmarks.ts) ----------------------------------------------
+
+  async listBenchmarks(opts: { archived?: boolean } = {}): Promise<BenchList> {
+    await delay();
+    return this.benchmarks.list(opts);
+  }
+
+  async getBenchmark(taskId: string): Promise<BenchDetail> {
+    await delay();
+    return this.benchmarks.get(taskId);
+  }
+
+  async createBenchmarks(items: BenchCreateItem[]): Promise<BenchCreateResult[]> {
+    await delay();
+    return this.benchmarks.create(items);
+  }
+
+  async archiveBenchmark(taskId: string): Promise<BenchTaskSummary> {
+    await delay();
+    return this.benchmarks.archive(taskId);
+  }
+
+  async restoreBenchmark(taskId: string): Promise<BenchTaskSummary> {
+    await delay();
+    return this.benchmarks.restore(taskId);
+  }
+
+  async listBenchmarkRuns(): Promise<BenchRunList> {
+    await delay();
+    return this.benchmarks.runs();
   }
 }
 

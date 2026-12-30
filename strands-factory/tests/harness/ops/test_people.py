@@ -591,3 +591,49 @@ def test_set_senior_plus_writes_nothing_unless_every_login_resolves_to_one_row(l
     with pytest.raises(ValueError, match="unresolved"):
         people.set_senior_plus(ddb, "t", logins, senior=True)
     assert ddb.updates == []
+
+
+# ---- portal admin (authorizes benchmark admin actions in the dashboard API) ----
+
+
+def test_portal_admin_round_trips_and_is_omitted_when_false():
+    item = people.person_to_item(people.Person("alice", github_login="alice", portal_admin=True), now=NOW)
+    assert item["portal_admin"] == {"BOOL": True}
+    parsed = people.person_from_item(item)
+    assert parsed is not None and parsed.portal_admin and not parsed.senior_plus
+    assert "admin" not in parsed.introduction().lower()
+    assert "portal_admin" not in people.person_to_item(people.Person("bob", github_login="bob"), now=NOW)
+
+
+@pytest.mark.parametrize("stored", [{"S": "true"}, {"BOOL": False}, {"N": "1"}, {"S": "True"}])
+def test_a_hand_written_portal_admin_other_than_bool_true_reads_as_false(stored):
+    item = _item("alice", github_login="alice")
+    item["portal_admin"] = stored
+    person = people.person_from_item(item)
+    assert person is not None and not person.portal_admin
+
+
+def test_admin_github_logins_needs_an_enabled_flagged_row_with_a_login():
+    rows = [
+        people.Person("a", github_login="alice", portal_admin=True),
+        people.Person("b", github_login="bob", senior_plus=True),
+        people.Person("d", github_login="dave", portal_admin=True, enabled=False),
+    ]
+    assert people.admin_github_logins(rows) == ["alice"]
+
+
+def test_set_portal_admin_updates_only_its_flag():
+    ddb = _UpdateDdb([_item("alice-id", github_login="alice")])
+    assert people.set_portal_admin(ddb, "t", ["alice"], admin=True) == ["alice-id"]
+    assert ddb.updates[0]["UpdateExpression"] == "SET portal_admin = :t"
+    assert ddb.updates[0]["ConditionExpression"] == "attribute_exists(person_id)"
+    ddb.updates.clear()
+    people.set_portal_admin(ddb, "t", ["alice"], admin=False)
+    assert ddb.updates[0]["UpdateExpression"] == "REMOVE portal_admin"
+
+
+def test_set_portal_admin_writes_nothing_for_an_unknown_login():
+    ddb = _UpdateDdb([_item("alice-id", github_login="alice")])
+    with pytest.raises(ValueError, match="unresolved"):
+        people.set_portal_admin(ddb, "t", ["alice", "nobody"], admin=True)
+    assert ddb.updates == []

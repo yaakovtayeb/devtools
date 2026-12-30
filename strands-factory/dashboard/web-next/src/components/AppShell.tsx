@@ -1,5 +1,5 @@
 /**
- * AppShell — the tab chrome: Today · Strandly · Issues · PRs · Schedules · Settings.
+ * AppShell — the tab chrome: Today · Strandly · Issues · PRs · Schedules · Benchmarks · Settings.
  *
  * Desktop (≥ sm): a slim left rail with icon + label. Mobile (< sm): the rail is hidden and a fixed
  * bottom tab bar (safe-area aware, blurred) takes over — the PWA-on-Android shape. The header is
@@ -13,6 +13,7 @@ import {
   IconAlertTriangle,
   IconCircleDot,
   IconClockHour4,
+  IconFlask,
   IconGitPullRequest,
   IconInbox,
   IconLogin,
@@ -33,6 +34,7 @@ export const NAV = [
   { to: ROUTES.issues, label: "Issues", icon: IconCircleDot },
   { to: ROUTES.pulls, label: "PRs", icon: IconGitPullRequest },
   { to: ROUTES.schedules, label: "Schedules", icon: IconClockHour4 },
+  { to: ROUTES.benchmarks, label: "Benchmarks", icon: IconFlask },
   { to: ROUTES.settings, label: "Settings", icon: IconSettings },
 ] as const;
 

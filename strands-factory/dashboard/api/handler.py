@@ -39,6 +39,10 @@ Routes (behind an API Gateway HTTP API with a Cognito JWT authorizer):
     GET  /api/workproducts     one GitHub item's work products, newest-first
                                (``?session_id=`` required; ``limit`` optional). Gated on
                                ``STRANDLY_WORK_PRODUCT_TABLE`` (unset → 503).
+    GET|POST /api/benchmarks, GET /api/benchmarks/{task_id}, POST /api/benchmarks/{task_id}/archive
+    |restore, GET|POST /api/benchmark-runs, GET /api/benchmark-runs/{run_id}: benchmark tasks
+                               (``benchmarks_api.py``). Reads for everyone; writes need the bound
+                               person's ``portal_admin`` (403). Gated on ``STRANDLY_BENCHMARKS_TABLE``.
 
 ``/api/actions/invoke`` (GitHub Actions, OIDC) is served by ``actions.py`` from this asset as its own
 Lambda, which may only invoke the runtime; this handler answers it 404.
@@ -596,6 +600,19 @@ class RuntimeInvoker:
     def invoke(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Send a payload the caller built (the GitHub Actions ingress); its ``sessionId`` routes it."""
         return self._invoke(payload["sessionId"], payload)
+
+    def start_capture(self, session_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """Start a benchmark capture on its own runtime session: one attempt, like a launch.
+
+        A cold session can outlast the read timeout; the request reached AgentCore and the capture
+        will run, so that is ``starting``. A duplicate invoke is harmless: a version captures once.
+        """
+        try:
+            return self._invoke_with(self.launch_client(), session_id, payload)
+        except Exception as e:  # noqa: BLE001 — only a read-timeout is translated
+            if type(e).__name__ == "ReadTimeoutError":
+                return {"status": "starting", "sessionId": session_id}
+            raise
 
     def receipt(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Invoke the native opt-in exact-run receipt path (no transport facade)."""
@@ -1370,7 +1387,8 @@ def _whoami(event: dict[str, Any], people: PeopleDirectory | None) -> dict[str, 
         return {"github": None, "person": None}
     return {"github": person.github_login or None,
             "person": {"person_id": person.person_id, "name": person.name, "role": person.role,
-                       "github_login": person.github_login, "slack_user_id": person.slack_user_id}}
+                       "github_login": person.github_login, "slack_user_id": person.slack_user_id,
+                       "is_admin": person.portal_admin}}
 
 
 def _chat_model(body: dict[str, Any]) -> tuple[str | None, str | None] | None:
@@ -1670,6 +1688,7 @@ def route(
     people: PeopleDirectory | None = None,
     uploads: UploadSigner | None = None,
     summaries: MemoryReader | None = None,
+    bench: Any | None = None,
 ) -> tuple[int, dict[str, Any]]:
     """Pure router: (status_code, body) for an HTTP API v2 event. No AWS unless a reader is used."""
     http = (event.get("requestContext") or {}).get("http") or {}
@@ -1693,6 +1712,19 @@ def route(
 
     if segments == ["api", "workproducts"]:
         return _work_products(event, method, work_products)
+
+    if len(segments) >= 2 and segments[:2] in (["api", "benchmarks"], ["api", "benchmark-runs"]):
+        from benchmarks_api import route_benchmarks
+
+        return route_benchmarks(
+            event,
+            method,
+            segments,
+            store=bench,
+            person=bound_person(event, people),
+            start_capture=invoker.start_capture if invoker is not None else None,
+            body=_parse_body(event) if method == "POST" else {},
+        )
 
     is_sessions = segments == ["api", "sessions"]
     is_session_detail = len(segments) == 3 and segments[:2] == ["api", "sessions"]
@@ -1938,6 +1970,13 @@ def _build_upload_signer() -> UploadSigner | None:
     return UploadSigner(bucket, kms_key, os.environ.get("AWS_REGION"))
 
 
+def _build_bench_store() -> Any | None:
+    """The benchmarks store when ``STRANDLY_BENCHMARKS_TABLE`` is set, else ``None`` (503)."""
+    from benchmarks_api import build_store
+
+    return build_store()
+
+
 def lambda_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
     """AWS Lambda entrypoint: route, then serialize to an HTTP API v2 proxy response."""
     try:
@@ -1951,6 +1990,7 @@ def lambda_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]
             _build_people(),
             _build_upload_signer(),
             _build_memory_reader(),
+            _build_bench_store(),
         )
     finally:
         _report_unknown_payload_members()

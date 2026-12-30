@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
+from strandly.bench.model import CAPTURE_ACTION as BENCH_CAPTURE_ACTION
 from strandly.core.agent import check_model
 from strandly.core.config import Config
 from strandly.core.constants import (
@@ -1366,6 +1367,30 @@ def build_app(source: Config | Callable[[], Config], *, model: Any | None = None
         task.add_done_callback(background.discard)
         return task_id
 
+    def _start_bench_capture(payload: dict[str, Any]) -> dict[str, Any]:
+        """Benchmark capture (no model): detached like a run, HEALTHY_BUSY until it ends."""
+        from strandly.bench.runtime import capture_from_config, parse_capture_request
+
+        try:
+            task_id, version = parse_capture_request(payload)
+        except ValueError as exc:
+            return {"status": "error", "error": str(exc)}
+        async_id = app.add_async_task("bench_capture")
+
+        async def job() -> None:
+            try:
+                result = await capture_from_config(config, task_id, version)
+                logger.info("bench capture %s v%s: %s", task_id, version, result.get("status"))
+            except Exception:  # noqa: BLE001 — run_capture never raises; this is the last guard
+                logger.exception("bench capture %s v%s crashed", task_id, version)
+            finally:
+                app.complete_async_task(async_id)
+
+        task = asyncio.create_task(job())
+        background.add(task)
+        task.add_done_callback(background.discard)
+        return {"status": "accepted", "task_id": task_id, "version": version}
+
     async def _disarm_session(payload: dict[str, Any], *, stopped: bool) -> None:
         try:
             await asyncio.to_thread(lifetime.disarm_session, config, _ctx(payload), stopped=stopped)
@@ -1469,6 +1494,9 @@ def build_app(source: Config | Callable[[], Config], *, model: Any | None = None
 
         if payload.get("action") == "cancel":
             return await _cancel_session(payload)
+
+        if payload.get("action") == BENCH_CAPTURE_ACTION:
+            return _start_bench_capture(payload)
 
         # Everything below starts a run. Refuse one with nothing to answer NOW — before it can
         # supersede the session's running turn, write a ledger row or build an agent. Logged at

@@ -83,6 +83,9 @@ class Person:
     # Job category: senior or above. Read by workflows (pr-review-refresh treats these people as
     # senior reviewers); never introduced, never authorizes anything.
     senior_plus: bool = False
+    # Portal administrator: may create, archive and run benchmarks. Unlike ``senior_plus`` this
+    # **does** authorize: the dashboard API checks it on the bound person. Never introduced.
+    portal_admin: bool = False
 
     @property
     def identities(self) -> tuple[str, ...]:
@@ -134,6 +137,8 @@ def person_from_item(item: dict[str, Any]) -> Person | None:
         cognito_sub=_s("cognito_sub").lower(),
         # Fail-closed like ``enabled``: only exactly ``{"BOOL": true}`` makes someone senior.
         senior_plus=item.get("senior_plus") == {"BOOL": True},
+        # Fail-closed too: anything but exactly ``{"BOOL": true}`` is not an admin.
+        portal_admin=item.get("portal_admin") == {"BOOL": True},
     )
 
 
@@ -161,6 +166,8 @@ def person_to_item(person: Person, *, now: datetime | None = None) -> dict[str, 
             item[attr] = {"S": cleaned}
     if person.senior_plus:  # omitted when false, like the empty identities
         item["senior_plus"] = {"BOOL": True}
+    if person.portal_admin:
+        item["portal_admin"] = {"BOOL": True}
     return item
 
 
@@ -447,12 +454,31 @@ def senior_github_logins(people: list[Person]) -> list[str]:
     return sorted({p.github_login for p in people if p.enabled and p.github_login and p.senior_plus})
 
 
+def admin_github_logins(people: list[Person]) -> list[str]:
+    """GitHub logins (lowercase, sorted) of enabled people flagged ``portal_admin``."""
+    return sorted({p.github_login for p in people if p.enabled and p.github_login and p.portal_admin})
+
+
 def set_senior_plus(client: Any, table: str, github_logins: list[str], *, senior: bool) -> list[str]:
     """Set (or clear) ``senior_plus`` on the rows of ``github_logins``, touching nothing else.
 
     Every login is resolved before anything is written, so one unknown or ambiguous login changes
     no row. Returns the updated ``person_id``s. Raises ``ValueError`` for an unresolved login.
     """
+    return _set_flag(client, table, github_logins, attr="senior_plus", on=senior)
+
+
+def set_portal_admin(client: Any, table: str, github_logins: list[str], *, admin: bool) -> list[str]:
+    """Set (or clear) ``portal_admin`` on the rows of ``github_logins``; same rules as :func:`set_senior_plus`."""
+    return _set_flag(client, table, github_logins, attr="portal_admin", on=admin)
+
+
+_FLAG_ATTRS = frozenset({"senior_plus", "portal_admin"})
+
+
+def _set_flag(client: Any, table: str, github_logins: list[str], *, attr: str, on: bool) -> list[str]:
+    if attr not in _FLAG_ATTRS:
+        raise ValueError(f"not a person flag: {attr}")
     wanted = {login.strip().lower().lstrip("@") for login in github_logins} - {""}
     if not wanted:
         raise ValueError("no GitHub logins given")
@@ -467,9 +493,9 @@ def set_senior_plus(client: Any, table: str, github_logins: list[str], *, senior
     person_ids = sorted(ids[0] for ids in by_login.values())
     for person_id in person_ids:
         update = (
-            {"UpdateExpression": "SET senior_plus = :t", "ExpressionAttributeValues": {":t": {"BOOL": True}}}
-            if senior
-            else {"UpdateExpression": "REMOVE senior_plus"}
+            {"UpdateExpression": f"SET {attr} = :t", "ExpressionAttributeValues": {":t": {"BOOL": True}}}
+            if on
+            else {"UpdateExpression": f"REMOVE {attr}"}
         )
         client.update_item(
             TableName=table,
@@ -478,7 +504,7 @@ def set_senior_plus(client: Any, table: str, github_logins: list[str], *, senior
             **update,
         )
     reset_cache()
-    logger.info("people: senior_plus=%s on %s", senior, ", ".join(person_ids))
+    logger.info("people: %s=%s on %s", attr, on, ", ".join(person_ids))
     return person_ids
 
 

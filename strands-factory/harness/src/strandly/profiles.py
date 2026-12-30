@@ -142,6 +142,6 @@ class Profile:
             "account": d.account, "region": d.region,
             "secret_arn": d.secret_references["config"],
             "mention_handle": self.identity.mention_handle,
-            "portal_identity": {"agentLogin": self.identity.github_login, "githubOrgs": list(self.identity.github_orgs), "maintainersOrg": self.identity.maintainers_org, "maintainersTeamSlug": self.identity.maintainers_team_slug},
+            "portal_identity": {"agentLogin": self.identity.github_login, "githubOrgs": list(self.identity.github_orgs), "maintainersOrg": self.identity.maintainers_org, "maintainersTeamSlug": self.identity.maintainers_team_slug, "managedRepositories": list(self.identity.managed_repositories)},
             "profile_coordinates": {"name": d.name, "env": d.environment, "account": d.account, "region": d.region},
         }

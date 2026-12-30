@@ -61,6 +61,15 @@ WORK_PRODUCT_SESSION_GSI = "by_session"
 # ``by_github`` is keyed on ``github_login``, ``by_slack`` on ``slack_user_id``, ``by_cognito`` on
 # ``cognito_sub`` (the portal user bound to the person); a row appears only in the indexes whose key
 # it carries. DynamoDB adds at most one GSI per table update: add a new index in its own deploy.
+# The "recent" GSI on the benchmarks table (tasks + runs, single-table). Mirrors
+# strandly.bench.store.GSI_NAME (guarded by tests/test_infra_constants_sync).
+BENCHMARKS_GSI = "recent"
+# Session-bucket prefixes holding benchmark artifacts (strandly.bench.model ARTIFACTS_PREFIX /
+# RUN_ARTIFACTS_PREFIX) and the tag the archived-artifacts lifecycle rule expires.
+BENCHMARK_PREFIXES = ("benchmarks", "benchmark-runs")
+BENCHMARK_ARCHIVED_TAG = ("archived", "true")
+BENCHMARK_ARCHIVE_RETENTION_DAYS = 30
+
 PEOPLE_GITHUB_GSI = "by_github"
 PEOPLE_SLACK_GSI = "by_slack"
 PEOPLE_COGNITO_GSI = "by_cognito"
@@ -392,6 +401,11 @@ class Naming:
         return f"{self.hyphen}-workproducts"
 
     @property
+    def benchmarks_table(self) -> str:
+        """Benchmark tasks and runs (strandly.bench.store), single-table."""
+        return f"{self.hyphen}-benchmarks"
+
+    @property
     def people_table(self) -> str:
         """The people directory (ops/people.py): who may trigger the agent, and who they are.
 
@@ -608,6 +622,39 @@ def session_store_statements(
                 "ForAnyValue:StringEquals": {"kms:ResourceAliases": naming.session_key_alias},
                 "StringEquals": {"kms:ViaService": f"s3.{region}.amazonaws.com"},
             },
+        ),
+    ]
+
+
+def benchmark_statements(
+    bucket: str, naming: Naming, region: str, account: str, *, retag: bool
+) -> list[iam.PolicyStatement]:
+    """IAM for benchmarks: the benchmarks table and the ``benchmarks/`` + ``benchmark-runs/``
+    prefixes of the session bucket (artifacts).
+
+    The runtime (capture) writes rows and artifacts (multipart for the git bundle). The dashboard
+    API (``retag=True``) also archives/restores, which copies each artifact onto itself with a new
+    tag set (``s3:PutObjectTagging``). Listing and the session CMK (decrypt + data keys, via S3)
+    come from the caller's :func:`session_store_statements` / :func:`session_upload_statements`. The
+    sandbox gets none of this: during an eval run the agent must not reach the hidden tests.
+    """
+    from aws_cdk import aws_iam as iam
+
+    table_arn = dynamodb_table_arn(naming.benchmarks_table, region=region, account=account)
+    # Capture streams the git bundle as a multipart upload; archive copies objects onto themselves.
+    object_actions = ["s3:GetObject", "s3:PutObject"] + (
+        ["s3:PutObjectTagging"] if retag else ["s3:AbortMultipartUpload"]
+    )
+    return [
+        iam.PolicyStatement(
+            sid="BenchmarksTable",
+            actions=["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query"],
+            resources=[table_arn, f"{table_arn}/index/{BENCHMARKS_GSI}"],
+        ),
+        iam.PolicyStatement(
+            sid="BenchmarksArtifacts",
+            actions=object_actions,
+            resources=[f"arn:aws:s3:::{bucket}/{prefix}/*" for prefix in BENCHMARK_PREFIXES],
         ),
     ]
 

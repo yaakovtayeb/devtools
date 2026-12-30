@@ -13,6 +13,9 @@ from aws_cdk import aws_s3 as s3
 from constructs import Construct
 
 from .common import (
+    BENCHMARK_ARCHIVE_RETENTION_DAYS,
+    BENCHMARK_ARCHIVED_TAG,
+    BENCHMARKS_GSI,
     MENTION_LOG_GSI,
     PEOPLE_COGNITO_GSI,
     PEOPLE_GITHUB_GSI,
@@ -53,6 +56,28 @@ class DataStack(Stack):
             index_name=RUN_LEDGER_GSI,
             partition_key=dynamodb.Attribute(name="gsi_pk", type=dynamodb.AttributeType.STRING),
             sort_key=dynamodb.Attribute(name="started_at", type=dynamodb.AttributeType.STRING),
+            projection_type=dynamodb.ProjectionType.ALL,
+        )
+
+        # Benchmarks (strandly.bench.store): tasks (pk=task#<id>, sk=meta | v#0001) and runs
+        # (pk=run#<id>, sk=meta | case#...) in one table. The "recent" GSI lists task and run metas
+        # newest first (gsi_pk="task"|"run", created_at), like the ledger's.
+        self.benchmarks = dynamodb.Table(
+            self,
+            "Benchmarks",
+            table_name=naming.benchmarks_table,
+            partition_key=dynamodb.Attribute(name="pk", type=dynamodb.AttributeType.STRING),
+            sort_key=dynamodb.Attribute(name="sk", type=dynamodb.AttributeType.STRING),
+            billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
+            removal_policy=removal,
+            point_in_time_recovery_specification=dynamodb.PointInTimeRecoverySpecification(
+                point_in_time_recovery_enabled=True
+            ),
+        )
+        self.benchmarks.add_global_secondary_index(
+            index_name=BENCHMARKS_GSI,
+            partition_key=dynamodb.Attribute(name="gsi_pk", type=dynamodb.AttributeType.STRING),
+            sort_key=dynamodb.Attribute(name="created_at", type=dynamodb.AttributeType.STRING),
             projection_type=dynamodb.ProjectionType.ALL,
         )
 
@@ -165,6 +190,7 @@ class DataStack(Stack):
         CfnOutput(self, "MentionLogTableName", value=self.mention_log.table_name)
         CfnOutput(self, "PeopleTableName", value=self.people.table_name)
         CfnOutput(self, "WorkProductTableName", value=self.work_products.table_name)
+        CfnOutput(self, "BenchmarksTableName", value=self.benchmarks.table_name)
         CfnOutput(self, "SessionBucketName", value=self.sessions.bucket_name)
         CfnOutput(self, "SessionKeyArn", value=self.session_key.key_arn)
 
@@ -215,6 +241,17 @@ class DataStack(Stack):
                         expiration=Duration.days(days),
                     )
                 )
+        # Archived benchmark artifacts (tagged by strandly.bench.store, which copies each object
+        # onto itself when it tags it, so the days count from the archive, not the capture).
+        tag_key, tag_value = BENCHMARK_ARCHIVED_TAG
+        rules.append(
+            s3.LifecycleRule(
+                id="expire-benchmarks-archived",
+                prefix="benchmarks/",
+                tag_filters={tag_key: tag_value},
+                expiration=Duration.days(BENCHMARK_ARCHIVE_RETENTION_DAYS),
+            )
+        )
         bucket = s3.Bucket(
             self,
             "Sessions",

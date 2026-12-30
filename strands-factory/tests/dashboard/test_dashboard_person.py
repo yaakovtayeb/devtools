@@ -243,7 +243,8 @@ def test_whoami_returns_only_the_callers_own_row():
     status, body = handler.route(event, None, invoker=None, people=_directory())
     assert status == 200
     assert body == {"github": "octocat", "person": {"person_id": "octo", "name": "Octo Cat", "role": "maintainer",
-                                                    "github_login": "octocat", "slack_user_id": "U0OCTO"}}
+                                                    "github_login": "octocat", "slack_user_id": "U0OCTO",
+                                                    "is_admin": False}}
     unbound = _signed_in(_evt("/api/chat", query={"whoami": "1"}), SUB_UNBOUND)
     unbound["headers"] = {"x-strandly-person": "github:octocat"}
     assert handler.route(unbound, None, people=_directory()) == (200, {"github": None, "person": None})

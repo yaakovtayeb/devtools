@@ -81,11 +81,17 @@ def test_the_bucket_cors_rule_names_the_portal_origin_only(dashboard: Template):
     assert cors_grants == [{"Action": "s3:PutBucketCORS", "Effect": "Allow", "Resource": f"arn:aws:s3:::{_BUCKET}"}]
 
 
-def test_the_dashboard_may_only_put_under_uploads(dashboard: Template):
+def test_the_dashboard_may_only_put_under_uploads_and_benchmarks(dashboard: Template):
     statements = _statements(dashboard)
     puts = [st for st in statements if "s3:PutObject" in _actions(st) and _BUCKET in json.dumps(st)]
-    assert puts == [{"Action": "s3:PutObject", "Effect": "Allow", "Sid": "SessionUploadsWrite",
-                     "Resource": f"arn:aws:s3:::{_BUCKET}/uploads/*"}]
+    assert puts == [
+        {"Action": "s3:PutObject", "Effect": "Allow", "Sid": "SessionUploadsWrite",
+         "Resource": f"arn:aws:s3:::{_BUCKET}/uploads/*"},
+        # Archive/restore of benchmark artifacts copies each object onto itself with new tags.
+        {"Action": ["s3:GetObject", "s3:PutObject", "s3:PutObjectTagging"], "Effect": "Allow",
+         "Sid": "BenchmarksArtifacts",
+         "Resource": [f"arn:aws:s3:::{_BUCKET}/benchmarks/*", f"arn:aws:s3:::{_BUCKET}/benchmark-runs/*"]},
+    ]
     (key,) = [st for st in statements if st.get("Sid") == "SessionUploadsKey"]
     assert key["Action"] == "kms:GenerateDataKey"
     assert key["Condition"]["ForAnyValue:StringEquals"]["kms:ResourceAliases"] == "alias/example-agent-preview-sessions"

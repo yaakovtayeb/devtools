@@ -9,6 +9,7 @@
  *   /issues  · /issues/:owner/:repo/:n  issues list · issue detail
  *   /pulls   · /pulls/:owner/:repo/:n   PRs list · PR detail (conversation + files)
  *   /schedules · /schedules/:id         scheduled jobs · one job (runs, revisions)
+ *   /benchmarks                         benchmark tasks (candidates · benchmarks · runs)
  *   /settings
  */
 import { itemToSessionId, type SessionKind } from "./sessionId";
@@ -19,6 +20,7 @@ export const ROUTES = {
   issues: "/issues",
   pulls: "/pulls",
   schedules: "/schedules",
+  benchmarks: "/benchmarks",
   settings: "/settings",
 } as const;
 

@@ -8,6 +8,12 @@
  */
 import type { WorkProduct, WorkProductKind } from "../types/workProduct";
 import type {
+  BenchCreateItem,
+  BenchCreateResult,
+  BenchDetail,
+  BenchList,
+  BenchRunList,
+  BenchTaskSummary,
   ChatLaunch,
   ChatPoll,
   PortalApi,
@@ -299,5 +305,37 @@ export class LiveApi implements PortalApi {
 
   listScheduleRuns(id: string, opts: { days?: number; limit?: number } = {}): Promise<ScheduleRuns> {
     return this.req<ScheduleRuns>(`${this.schedulePath(id, "runs")}${qs({ days: opts.days, limit: opts.limit })}`);
+  }
+
+  // --- Benchmarks ---------------------------------------------------------------------------------
+
+  listBenchmarks(opts: { archived?: boolean } = {}): Promise<BenchList> {
+    return this.req<BenchList>(`/api/benchmarks${qs({ archived: opts.archived ? 1 : undefined })}`);
+  }
+
+  getBenchmark(taskId: string): Promise<BenchDetail> {
+    return this.req<BenchDetail>(`/api/benchmarks/${encodeURIComponent(taskId)}`);
+  }
+
+  async createBenchmarks(items: BenchCreateItem[]): Promise<BenchCreateResult[]> {
+    const res = await this.req<{ items: BenchCreateResult[] }>("/api/benchmarks", {
+      method: "POST",
+      body: JSON.stringify({ items }),
+    });
+    return res.items ?? [];
+  }
+
+  async archiveBenchmark(taskId: string): Promise<BenchTaskSummary> {
+    const res = await this.req<{ task: BenchTaskSummary }>(`/api/benchmarks/${encodeURIComponent(taskId)}/archive`, { method: "POST" });
+    return res.task;
+  }
+
+  async restoreBenchmark(taskId: string): Promise<BenchTaskSummary> {
+    const res = await this.req<{ task: BenchTaskSummary }>(`/api/benchmarks/${encodeURIComponent(taskId)}/restore`, { method: "POST" });
+    return res.task;
+  }
+
+  listBenchmarkRuns(): Promise<BenchRunList> {
+    return this.req<BenchRunList>("/api/benchmark-runs");
   }
 }
