@@ -1,7 +1,7 @@
 # Strands Maintainer Portal (web-next)
 
-The maintainer's workspace with the Strandly agent: **Today · Strandly · Issues · PRs · Schedules · Settings**.
-React 18 + Vite + TypeScript (strict) + Mantine v7, mobile-first, installable as a PWA.
+The maintainer's workspace with the Strandly agent: **Today · Strandly · Issues · PRs · Schedules · Benchmarks · Settings**.
+React 19 + Vite + TypeScript (strict) + Mantine v9, mobile-first, installable as a PWA.
 
 It is a standalone npm package under `dashboard/web-next/` (not wired into pytest / ruff / CDK
 beyond the Dashboard stack's deploy). It is the only dashboard UI; see `dashboard/README.md` for the
@@ -29,9 +29,10 @@ paths with `src/lib/links.ts` — never by hand.
 |---|---|---|
 | **Today** | `#/today` | Everything that needs *you*, newest first: mentions, your PRs, Strandly's PRs, assigned, review-requested. One org-scoped GitHub search, deduped by `repo#number` (reasons become chips), quick-filter row. |
 | **Strandly** | `#/strandly`, `#/strandly/:sessionId` | Sessions list (Mine / Portal / Items / All + text filter that also matches `@login`) and the chat. **Mine** = sessions carrying your login: `portal-<you>-…` by exact owner, plus any non-`gh-` id from another surface (Slack, CLI) with your login as a whole token. Paste a GitHub issue/PR URL (or `owner/repo#n`) into the filter box and a top row (or Enter) jumps to that item's `gh-…` session; the item's existing session is listed in any scope. New sessions are minted as `portal-<login>-<yyyymmdd>-<rand8>`. Mobile: composer-first FAB → bottom sheet; a URL in the draft routes the message to the item's session. |
-| **Issues** | `#/issues`, `#/issues/:owner/:repo/:number` | Open issues across the scoped orgs with filters (All / Involved / Assigned / Mine / Mentioned / Untriaged), text search, repo facets; detail with Markdown body, comments, assign / labels / close-reopen / comment, **Open in Strandly**, "Strandly's take" card. |
-| **PRs** | `#/pulls`, `#/pulls/:owner/:repo/:number` | Open PRs with filters (All / Mine / Review requested / Strandly / Involved / Mentioned), draft / decision / CI chips; detail with **Conversation · Files · Checks**, a mobile-friendly unified diff (own parser, syntax colors by file extension, wrap toggle, collapsible files, inline line comments), review drawer (Approve / Request changes / Comment), **Open in Strandly**. |
+| **Issues** | `#/issues`, `#/issues/:owner/:repo/:number` | Open issues across the scoped orgs with filters (All / Involved / Assigned / Mine / Mentioned / Untriaged), text search, repo facets; detail with Markdown body, comments, assign / labels / close-reopen / comment (typing `@` suggests the agent first, then the repository's mentionable users), **Open in Strandly**, "Strandly's take" card. |
+| **PRs** | `#/pulls`, `#/pulls/:owner/:repo/:number` | Open PRs with filters (All / Mine / Review requested / Strandly / Involved / Mentioned), draft / decision / CI chips; detail with **Conversation · Files · Checks**, a mobile-friendly unified diff (own parser, syntax colors by file extension, wrap toggle, collapsible files, inline line comments), review drawer (Approve / Request changes / Comment), **Merge** (only for an open, non-draft, approved, mergeable PR with passing checks; squash / merge commit / rebase, pinned to the head commit, optional branch delete), **Open in Strandly**. |
 | **Schedules** | `#/schedules`, `#/schedules/:id` | Strandly's scheduled jobs (`/api/schedules*`, see [dashboard/README.md](../README.md#scheduled-jobs)): each job's schedule in words, next run, last run (linked to its session), creator, sync state and an enabled switch; **New schedule** / edit with a live preview of the next 5 runs (once at a date + time, or daily / weekly / every N hours / raw `cron`/`rate`, in any timezone), skill, session mode and an optional Slack / GitHub notify target. The job page has run now, pause / resume, delete, past runs and the revision history with revert. |
+| **Benchmarks** | `#/benchmarks` | Benchmark tasks from merged PRs of the profile's `managedRepositories` (`/api/benchmarks*`, see [dashboard/README.md](../README.md#api)): **Candidates** (a merged-PR search under your token; ineligible PRs disabled with the reason), **Benchmarks** (versions with status; open, capture again, archive, restore), **Runs**. Everyone can view; the controls show only for portal admins (`viewer.is_admin`). The list polls while a capture runs. |
 | **Settings** | `#/settings` | GitHub token, **Strandly context**, Scope (orgs, maintainers team), Appearance (dark / light / auto, install), Account (portal sign-in). |
 
 Older bookmarked routes (`/chat/:id`, `/sessions`, `/reviews`, `/triage`, …) redirect to these tabs
@@ -48,11 +49,12 @@ src/
     FilterChips.tsx           the one quick-filter row (Today / Issues / PRs)
     NoTokenState.tsx          the one "add a GitHub token" empty state
     LabelPill.tsx             GitHub label pills (dot / filled)
+    MentionTextarea.tsx       the @mention picker of the issue comment box
     Section.tsx, StateBlock.tsx, Markdown.tsx
   features/
-    today/   strandly/   issues/   pulls/   schedules/   settings/     page + data.ts (pure, tested) + CSS module
+    today/   strandly/   issues/   pulls/   schedules/   benchmarks/   settings/     page + data.ts (pure, tested) + CSS module
   github/   GitHubClient (viewer + generic graphql/rest seams + the human writes), token store, context
-  api/      PortalApi (dashboard API: sessions, chat, work-product lookups, schedules) — live + mock
+  api/      PortalApi (dashboard API: sessions, chat, work-product lookups, schedules, benchmarks) — live + mock
   lib/      links, scope, sessionId, userContext, format, labelColor, chat (stream protocol), …
 ```
 
@@ -212,7 +214,7 @@ In `mock`, `MockApi` (`src/api/mock.ts`, fixtures in `fixtures.ts`) serves canne
 message — so the Strandly tab, windowing and "Load older" all work with no backend. Mock tool calls
 are mostly whole, unlike live ones (the API clips them; see the limits table); the newest turn's
 long run (`BULKY_TURN`) clips one input and one result the way the API does. Schedules are
-kept in memory. Preview supports daily/weekly presets, rates and one-shots in the job's IANA timezone,
+kept in memory, and so are benchmarks (`src/api/mockBenchmarks.ts`; each read moves a capture one status along, and the mock identity's `managedRepositories` is `example-org/example-repo`). Preview supports daily/weekly presets, rates and one-shots in the job's IANA timezone,
 including DST transitions; the live API validates the full Scheduler expression syntax. Completed
 one-shots stay completed after edits, even when given a future time: save, then explicitly Resume.
 An optional browser regression exercises create/edit/preview/run/revert and completed-job edits:
@@ -235,8 +237,8 @@ The token is used for exactly three things:
 1. **Identity** — the current user (login/name) from the GitHub `viewer` query; this is also what
    makes Today / Issues / PRs *yours* (`mentions:<me>`, `author:<me>`, `review-requested:<me>`, …)
    and what `portal-<login>-…` session ids carry.
-2. **Reads** — the org-scoped searches behind Today / Issues / PRs, issue and PR detail, and the PR
-   files (works for private repos, 5000/hr authenticated).
+2. **Reads** — the org-scoped searches behind Today / Issues / PRs, issue and PR detail, the PR
+   files, the Benchmarks candidates search, and @mention suggestions (works for private repos, 5000/hr authenticated).
 3. **Your own writes** — comments and reviews you typed yourself, merging a PR (and deleting its
    head branch), assign, add/remove labels, close/reopen (your words and decisions, under your identity).
 

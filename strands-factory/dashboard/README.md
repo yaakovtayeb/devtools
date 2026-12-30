@@ -31,6 +31,8 @@ dashboard/
   web-next/        the Maintainer Portal (React + Vite + Mantine); see web-next/README.md
   api/handler.py   the read Lambda: a pure route() + the AWS readers it is wired to
                    (/api/schedules* is a separate function: harness/src/strandly/ops/lambdas/schedules_api)
+  api/benchmarks_api.py  /api/benchmarks* and /api/benchmark-runs*, routed from handler.py
+  api/actions.py   /api/actions/invoke (GitHub Actions OIDC), its own Lambda
 ```
 
 ## API
@@ -40,9 +42,10 @@ dashboard/
 | `POST /api/chat` | portal, MCP | Launch a turn on the runtime for a session (detached; returns a `taskId`), or `{"action": "cancel"}`. An optional `model` (a harness model string) and `effort` go to the runtime's harness model resolution; a choice it refuses, or one that is not a short string, is a 400 with the reason |
 | `POST /api/chat/uploads` | portal | `{session_id, name, size, contentType}`: presign one chat attachment; returns `{uploadId, name, key, url, fields}` |
 | `GET /api/chat?task_id&session_id&since` | portal, MCP | Poll the run's live events from cursor `since` |
-| `GET /api/chat?whoami=1` | portal, MCP, CLI | The person bound to the caller |
+| `GET /api/chat?whoami=1` | portal, MCP, CLI | The person bound to the caller; `person.is_admin` is their `portal_admin` flag |
 | `GET /api/sessions` | portal, MCP, internal site (invokes the Lambda directly) | Recent sessions from the run-ledger, newest-active first; `next_cursor` → `?cursor=` pages older runs |
 | `GET /api/sessions/{id}` | portal, MCP, internal site (invokes the Lambda directly) | A session's transcript (paginated with `limit`/`before`; full form without them) |
+| `GET /api/sessions/search?q=&limit=` | portal, MCP | Past sessions matching `q`: `{sessions: [{session_id, title, last_activity, snippet}]}` |
 | `PATCH /api/sessions/{id}` | portal | `{"title": string \| null}`: rename the session; empty or `null` clears the title |
 | `GET /api/workproducts?session_id=&kind=` | portal | The work products a session produced |
 | `GET /api/schedules` | portal | Scheduled jobs with their next runs, plus the skills, session modes and limits the form needs |
@@ -53,8 +56,16 @@ dashboard/
 | `DELETE /api/schedules/{id}` | portal | Delete the job and its schedule (revisions stay) |
 | `POST /api/schedules/{id}/pause` · `/resume` · `/run` · `/revert` | portal | Pause, resume, run now, restore revision `rev` |
 | `GET /api/schedules/{id}/runs?days=&limit=` | portal | Past runs: the run-ledger rows of the job's sessions |
+| `GET /api/benchmarks[?archived=1]` | portal | Benchmark tasks with their latest version, `viewer.is_admin`, and each managed repository's test path rules |
+| `GET /api/benchmarks/{task_id}` | portal | One task and all its versions |
+| `POST /api/benchmarks` | portal | Admin only: queue up to 10 merged PRs of managed repositories for capture (202) |
+| `POST /api/benchmarks/{task_id}/archive` · `/restore` | portal | Admin only: archive or restore a task's latest version |
+| `GET /api/benchmark-runs` · `GET /api/benchmark-runs/{run_id}` | portal | Benchmark runs |
+| `POST /api/benchmark-runs` | portal | Admin only; returns 501 until runs are built |
 
 Any other path returns 404.
+
+**Benchmarks.** These routes need `STRANDLY_BENCHMARKS_TABLE` (unset: 503). Only repositories in `STRANDLY_BENCH_REPOS` (comma-separated, from the profile's `managed_repositories`) can be captured. Writes need the `portal_admin` flag on the person bound to the caller's Cognito user; a direct invoke never counts as an admin. A capture runs in the agent runtime, on a session of its own, as `{"action": "bench_capture"}`.
 
 **Chat.** A chat turn can run for minutes, past API Gateway's 30 s integration cap, so `POST
 /api/chat` launches it as a background task on the runtime and returns; the client then polls
@@ -230,4 +241,4 @@ npx --yes aws-cdk@2 deploy Example-agent-Dashboard-dev --exclusively \
 poller asset; `--exclusively` keeps them out of the deploy.
 
 Outputs: `PortalURL`, `PortalBucketName`, `ApiURL`, `CognitoHostedUI`, `CognitoUserPoolId`,
-`CognitoClientId`, `RunLedgerTableName`, `PeopleAdminFunctionArn`.
+`CognitoClientId`, `RunLedgerTableName`.

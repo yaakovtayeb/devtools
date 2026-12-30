@@ -35,7 +35,7 @@ The workflow's schedule and its AWS permissions go in `infra/stacks/workflows_st
 3. **Window** (windowed workflows only). `[end of the last succeeded window, scheduled time)`, starting at `initial_start` for the first run. Failed and rejected runs don't advance it, so the next run covers their span. An empty window is recorded `skipped`.
 4. **Run.** The run is recorded `running`, the invocation is answered `accepted`, and the function runs on a background thread. The runtime reports HealthyBusy until it ends. The run ends `succeeded` or `failed`, and the lock is released.
 
-Run rows are kept forever. Metrics go to namespace `Strandly/Workflows`: `Succeeded` / `Failed` / `Rejected` / `Skipped`, with dimension `Workflow`. A run marked abandoned counts as `Failed`, emitted by the run that took its lock. A scheduled time more than 5 minutes in the future is answered `invalid`.
+Run rows are kept forever. Metrics go to namespace `<Name>-<env>/Workflows` (`STRANDLY_WORKFLOWS_METRICS_NAMESPACE`; `Strandly/Workflows` when run locally without it): `Succeeded` / `Failed` / `Rejected` / `Skipped`, with dimension `Workflow`. A run marked abandoned counts as `Failed`, emitted by the run that took its lock. A scheduled time more than 5 minutes in the future is answered `invalid`.
 
 ## Workflows
 

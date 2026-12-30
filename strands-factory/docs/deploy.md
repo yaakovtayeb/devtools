@@ -64,7 +64,7 @@ A profile is a JSON file with two independent halves: `identity` (who the agent 
 Replace every value. To start from a file, copy [`infra/example-profile.json`](../infra/example-profile.json). The rules that trip people up:
 
 - **Names.** Resources and stacks derive from `{name}-{environment}`; stack ids look like `Example-agent-Data-dev`. `name` is lowercase letters, digits, and hyphens. `environment` is lowercase letters and digits only. Both start with a letter and fit in 32 characters together. Neither the environment nor a later name segment may be `infra`, `managed`, or `sandbox`.
-- **Empty lists grant nothing.** With empty `managed_repositories` the agent cannot write to GitHub and the poller answers no mentions. With empty `allowed_orgs` and no enabled people directory rows, nobody can invoke it from GitHub.
+- **Empty lists grant nothing.** With empty `managed_repositories` the agent cannot write to GitHub, the poller answers no mentions, and the portal can capture no benchmarks. Benchmarks need an exact `owner/repo` entry; a glob or bare-owner entry matches none. With empty `allowed_orgs` and no enabled people directory rows, nobody can invoke it from GitHub.
 - **References, not values.** `secret_references` holds references to secrets. Secret values never go in the profile.
 - **The config secret on a first deploy.** The Backend stack creates the config secret as `{name}/{environment}/config`, and Secrets Manager appends a random suffix to its ARN, so the ARN does not exist yet. Set `secret_references.config` to the name (`example-agent/dev/config` here) for round 1, then replace it with the full ARN that round 1 prints as `STRANDLY_SECRETS_ARN` (also the Backend stack's `SecretArn` output) and materialize a fresh workspace. IAM grants in later rounds need the full ARN.
 - **`context`** carries CDK context switches (see [Stack switches](#stack-switches)).
@@ -86,7 +86,7 @@ cd ~/strands-factory-workspace
 
 The stacks deploy in three rounds because later stacks need earlier stacks' outputs, passed as CDK context rather than cross-stack imports.
 
-![Deploy order. Round one, strands-factory provision, deploys the Data stack (run ledger, people, and dedup tables, the session bucket and its KMS key), the Backend stack (config secret, AgentCore Memory), and the Sandbox stack (VPC, EC2 capacity provider, image, sandbox runtime). Its IDs feed round two, strands-factory deploy, which deploys the AgentRuntime stack (the agent runtime on a microVM and its execution role). The runtime ARN feeds round three, cdk deploy: RuntimeIam (the agent role's grants), Ingress (GitHub mention poller), Scheduler (jobs table, invoker), Slack (events API, when configured), Dashboard (portal, Cognito, API), and the Monitoring, Audit, and Cost stacks.](assets/diagrams/deploy-topology.svg)
+![Deploy order. Round one, strands-factory provision, deploys the Data stack (run ledger, people, dedup, and benchmarks tables, the session bucket and its KMS key), the Backend stack (config secret, AgentCore Memory), and the Sandbox stack (VPC, EC2 capacity provider, image, sandbox runtime). Its IDs feed round two, strands-factory deploy, which deploys the AgentRuntime stack (the agent runtime on a microVM and its execution role). The runtime ARN feeds round three, cdk deploy: RuntimeIam (the agent role's grants), Ingress (GitHub mention poller), Scheduler (jobs table, invoker), Slack (events API, when configured), Dashboard (portal, Cognito, API), and the Monitoring, Audit, and Cost stacks.](assets/diagrams/deploy-topology.svg)
 
 *Each round deploys the stacks that need the previous round's outputs.*
 
@@ -118,7 +118,7 @@ EXEC_ROLE=$(sed -n 's/^exec_role=//p' agent-runtime.out)
 
 ### Round 3: permissions, ingresses, and the portal
 
-Deploy the RuntimeIam stack first. It grants the agent's execution role the session bucket, Memory, ledger, sandbox, and web search permissions; the agent cannot work without it.
+Deploy the RuntimeIam stack first. It grants the agent's execution role the session bucket, Memory, ledger, benchmarks table, sandbox, and web search permissions; the agent cannot work without it.
 
 ```bash
 cd "$STRANDLY_DEPLOYMENT_DIR/infra"
@@ -215,7 +215,7 @@ When someone tags the agent in a thread, in a DM or an admitted channel, the ing
 
 ## Decide who can use it
 
-Four independent lists decide access. Keep each one short.
+Five independent lists decide access. Keep each one short.
 
 | Who | Where you set it |
 |---|---|
@@ -223,6 +223,7 @@ Four independent lists decide access. Keep each one short.
 | GitHub and Slack callers | The people directory, edited with `strands-factory people`. GitHub also admits members of `identity.allowed_orgs`; Slack also admits every member of an [allow-listed channel](#configure-integrations) there |
 | Where the agent writes | `identity.managed_repositories` in the profile |
 | GitHub Actions workflows | The `actions_*` keys in [Stack switches](#stack-switches) |
+| Who may create, archive, and restore benchmarks in the portal | The `portal_admin` flag on a person's row (`strands-factory people set-admin`) |
 
 Once per person, create a Cognito user, which signs in with MFA ([Sign-in](security.md#sign-in)), and bind it to their row with `--cognito`. Self sign-up is off. Do not bind a login that several people share: an unbound login gets team memory only ([Portal and CLI users](security.md#portal-and-cli-users)).
 
@@ -238,6 +239,8 @@ strands-factory people list
 `--cognito` looks the user up in the pool (`--user-pool-id`, `STRANDLY_COGNITO_USER_POOL_ID`, or the Dashboard stack's `CognitoUserPoolId` output) and stores its `sub`; `--cognito-sub` stores a `sub` directly. One Cognito user binds to at most one person. `people add` replaces the row but keeps its binding unless you pass `--cognito`, `--cognito-sub`, or `--unbind-cognito`. Deploy the Data stack, which adds the `by_cognito` index, before the Dashboard stack: until the index exists, the dashboard API finds no person and runs use team memory.
 
 `--senior-plus` records that a person's job category is senior or above. It never authorizes anyone. The [workflows](../workflows/README.md) runtime reads it: pr-review-refresh treats enabled flagged people, by their GitHub login, as senior reviewers. `people add` keeps the stored flag unless you pass `--senior-plus` or `--no-senior-plus`; `people set-senior-plus <github-login>... [--off]` changes only the flag.
+
+`--admin` makes a person a portal admin. Unlike `--senior-plus`, it does authorize: only an enabled person bound to the caller's Cognito user and flagged this way may create, archive, or restore benchmarks ([Benchmarks](using-strands-factory.md#benchmarks)). Everyone else who is signed in can only read them. `people add` keeps the stored flag unless you pass `--admin` or `--no-admin`; `people set-admin <github-login>...` and `people unset-admin <github-login>...` change only the flag.
 
 The ingresses cache lookups for five minutes, so edits apply within minutes and need no redeploy. The agent has no access to this table; the workflows runtime may only scan it.
 

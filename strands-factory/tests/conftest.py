@@ -71,8 +71,11 @@ def _point_home_at(home: str, setenv: Callable[[str, str], None]) -> None:
     ``GIT_CONFIG_GLOBAL`` (or an XDG git config) cannot redirect a ``git config --global`` write back
     to a real file; ``GIT_CONFIG_NOSYSTEM`` keeps the machine's ``/etc/gitconfig`` out of every git
     child. With no ``~/.aws`` in the temp home, botocore would otherwise probe the EC2
-    instance-metadata endpoint (seconds of timeouts per client) for credentials and region.
+    instance-metadata endpoint (seconds of timeouts per client) for credentials and region. An
+    ambient ``AWS_PROFILE`` is dropped too: it names a profile the temp home has no config for, so
+    any client built at import would raise ``ProfileNotFound``.
     """
+    os.environ.pop("AWS_PROFILE", None)
     setenv("HOME", home)
     setenv("GIT_CONFIG_GLOBAL", os.path.join(home, ".gitconfig"))
     setenv("XDG_CONFIG_HOME", os.path.join(home, ".config"))

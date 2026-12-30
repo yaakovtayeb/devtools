@@ -1,7 +1,9 @@
 """``/api/benchmarks*`` and ``/api/benchmark-runs*`` (spec 005 §6).
 
 Everyone signed in can read. Creating, archiving, restoring and running need the bound person's
-``portal_admin`` flag (403 otherwise). Capture runs in the agent runtime: this module queues a
+``portal_admin`` flag (403 otherwise), and a Cognito sign-in through API Gateway: a direct Lambda
+invoke names its person by header, which is fine for reads and chat but too weak for admin writes,
+so those are refused there. Capture runs in the agent runtime: this module queues a
 version in the benchmarks table, then sends ``{"action": "bench_capture"}`` to a dedicated
 runtime session per version. Only repos in ``STRANDLY_BENCH_REPOS`` (the profile's
 ``managed_repositories``) can be captured; unset means none.
@@ -18,6 +20,7 @@ from typing import Any
 
 from strandly.bench import model
 from strandly.bench.store import BenchError, BenchStore, summarize
+from strandly.ops.people import is_direct_invoke
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +62,10 @@ def route_benchmarks(
     if store is None:
         return 503, {"error": "benchmarks are not configured"}
     repos = managed_repos() if repos is None else repos
-    is_admin = bool(person is not None and getattr(person, "portal_admin", False))
+    # Admin writes need the person bound to a verified Cognito sub, never a header-named one.
+    is_admin = bool(
+        person is not None and getattr(person, "portal_admin", False) and not is_direct_invoke(event)
+    )
     actor = (getattr(person, "github_login", "") or getattr(person, "person_id", "")) if person else ""
     query = event.get("queryStringParameters") or {}
 

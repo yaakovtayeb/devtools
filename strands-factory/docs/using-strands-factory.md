@@ -72,9 +72,10 @@ Ingresses check authorization before the agent sees a request, so the agent itse
 
 The portal is the deployment's web app. You sign in with the account your operator created for you. Your first sign-in asks you to register an authenticator app (TOTP); every sign-in after that asks for its code.
 
-- **Today, Pulls, Issues:** your repositories' open work, read from GitHub in the browser with your own GitHub token. That token never leaves the browser.
+- **Today, PRs, Issues:** your repositories' open work, read from GitHub in the browser with your own GitHub token. That token never leaves the browser. What you do there (comment, review, merge, assign, label, close) is written with your token, not the agent's. **Merge** on a PR page turns on only for an open, non-draft, approved, mergeable PR whose checks pass. It offers squash (the default), merge commit, or rebase, merges only the head commit you saw, and can delete the branch (not for PRs from forks). Merging needs Contents read and write on your token. Typing `@` in an issue's comment box suggests the agent first, then the repository's other mentionable users.
 - **Strandly:** start a chat, watch a run's events stream in, rename sessions, cancel a run, and open the work products (reviews, comments, pull requests) a run produced. Text of three or more characters in the Sessions box filters the list and also searches past sessions (see [Work across sessions](#work-across-sessions)).
 - **Schedules:** create, edit, pause, resume, run, revert, and delete scheduled jobs.
+- **Benchmarks:** merged pull requests captured as benchmark tasks, each with versions and test results. Every signed-in user can read them. Only portal admins (the people directory's `portal_admin` flag) can create, archive, or restore them; see [Benchmarks](#benchmarks).
 - **Settings, Who are you?:** your GitHub login, which the portal sends with every request (see [Tell the agent who you are](#tell-the-agent-who-you-are)). **Use my GitHub login** fills it from your GitHub token in the browser.
 
 A chat turn can run for many minutes. The portal launches it detached and polls for events, so closing the tab does not stop the run.
@@ -287,6 +288,30 @@ A run the 8-hour limit would cut off continues on its own. The limit counts from
 - **Limits.** A check runs every 1 minute to 24 hours (default 5 minutes). It lasts up to 14 days (default 3) and wakes the conversation up to 50 times (default 10). A conversation can hold 10 active check jobs and the deployment 200; they don't count against the 100 agent jobs. Three failed checks in a row end the job and wake the conversation with the error; an expired job wakes it once to say so, and its schedule deletes itself a day later.
 - **What you can do with one.** It is armed and then runs to its end: it can't be paused, edited, or run now. Cancel it by deleting it, from the agent or the Schedules page. The schedules kill switch (`STRANDLY_SCHEDULES_ENABLED`) stops check jobs too.
 
+## Work across sessions
+
+The agent's `sessions` tool lists the team's recent sessions, searches them, and reads one (an id or a GitHub issue, PR, or discussion URL): its latest run's status and result and its last messages. Any run can do that, including a subagent's, and every session is readable from every run.
+
+Search answers "when did we do X?". It matches the query against each session's summary in AgentCore Memory by meaning, then against the ids, titles, prompts, and results of the latest runs by keyword (1,000 for the agent, 300 for the portal and MCP), and returns each session's title, last activity, and a matching line. The portal's Sessions box and MCP `session(query=…)` run the same search. Summaries exist only for conversations after the summary strategy was deployed, so older sessions are found by keyword only. Search on MCP needs the dashboard login, not `serve --agentcore`.
+
+The same tool lets the agent message a session through the scheduled invoker, fire and forget. With no session named it starts a new `spawn-<name>-<random>` session with its own runtime session and sandbox, for parallel work; with a session named, the message joins that session's conversation, so a started session can answer the one that messaged it. The run sees the sender's session id on the first line of its prompt, and the prompt says where to post a result; otherwise it stays in the session. If the session is busy the message is refused, unless the agent interrupts, which supersedes the running turn as a new chat message does. The agent can also cancel a session's run and its background tasks, like the portal's Stop. Any session can be messaged, interrupted, or cancelled, including a person's live portal or Slack conversation.
+
+A run a message starts acts as the team, like a scheduled run, with the same limits: it never runs a job now, and team memory, not the person's, applies even in a Slack DM session. Because it acts as the team, only a run that can change schedules can send or cancel. A run a message starts in a Slack DM session sees that DM's history and can post to the home channel when it is on, never to the DM.
+
+Three limits bound how far messages spread. A chain of messages stops after 10 hops. Every message counts toward the other two, whether it starts a new session or goes to an existing one. One turn sends at most 5 messages. And the runs that messages start from one turn share a budget of 20: each message takes half of what is left, and its run spends one of that half and draws its own messages on the rest, so at most 20 runs descend from a turn. A run at the hop limit can still save a once job: its scheduled run starts again at hop 0 with a fresh budget, so only schedule pacing bounds that path. The scheduled jobs kill switch (`STRANDLY_SCHEDULES_ENABLED`) stops new messages; cancel still works.
+
+## Benchmarks
+
+A benchmark task is a merged pull request turned into a test for coding agents: the issue it fixed is the prompt, and its tests decide whether an attempt worked. The portal's **Benchmarks** page has three tabs:
+
+- **Candidates:** merged PRs of the managed repositories, searched with your GitHub token. A PR qualifies when it is merged, closes exactly one issue in the same repository, and changes both test files and other files. The others are shown disabled, with the reason.
+- **Benchmarks:** the captured tasks, each with numbered versions. Open one to see its prompt, tests, and validation results, capture it again (a new version), or archive or restore it.
+- **Runs:** runs of benchmarks against models. Starting a run is not built yet.
+
+Capturing runs in the agent runtime, not as a chat run. The runtime reads the PR and issue, then in its own sandbox session clones the repository and splits the PR into the test changes and the fix (the "gold" patch). It runs the tests three times in each of three states: the base commit, the base with the new tests, and the base with the tests and the fix. A version moves through `queued`, `capturing`, and `validating` to `ready` or `invalid`. It is **ready** when some tests fail without the fix and pass with it. It is **invalid** when no test does that, setup fails, the fix breaks a test that passed before, or more than 10% of the tests are flaky. The reason shows on the version.
+
+Artifacts (prompt, issue thread, patches, a git bundle of the repository, and test logs) go to the session bucket under `benchmarks/<task>/v<n>/`. Archiving hides a task and tags its artifacts. They are deleted 30 days later, and a restore is accepted for 29 days. A version that is still capturing can't be archived.
+
 ## Who can do what
 
 | Action | Portal and CLI | Slack | GitHub | GitHub Actions | Scheduled or message-started run |
@@ -298,6 +323,7 @@ A run the 8-hour limit would cut off continues on its own. The limit counts from
 | Agent posts to Slack | No | Reply in thread | No | No, unless home channel is on | Home channel only, when it is on; never a DM or an allow-listed channel |
 | Create schedules | Yes (ACP: with a bound person) | Yes | Yes | Opted-in repositories only | Yes |
 | Edit any schedule | Yes | Yes | Yes | Opted-in repositories only | Yes |
+| Create, archive, or restore benchmarks | Portal admins only | No | No | No | No |
 | Change who is allowed | No (operator only) | No | No | No | No |
 
-Nobody can change the allow-lists or the people directory through the agent. Only the operator edits them (see [Deploy your own](deploy.md#decide-who-can-use-it)).
+Nobody can change the allow-lists or the people directory through the agent. Only the operator edits them (see [Deploy your own](deploy.md#decide-who-can-use-it)), including the admin flag, with `strands-factory people set-admin` and `unset-admin`.

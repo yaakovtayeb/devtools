@@ -49,6 +49,8 @@ Every surface follows the same path. Surfaces differ only in how the ingress aut
 5. GitHub writes go through `use_github`, which checks the target owner against the managed repositories and throttles mutations. Slack replies go through `use_slack`, which exists only in Slack-triggered runs.
 6. The run's start and end land in the run ledger. The portal and CLI read sessions from there.
 
+A portal admin's benchmark capture is not a run. The dashboard API invokes the agent runtime with `{"action": "bench_capture"}`, and the runtime works without a model. It reads the PR and issue with the deployment's GitHub token, clones the repository in a sandbox session of its own (`bench-capture-<task>-v<n>`), runs the tests, and writes the results to the benchmarks table and the session bucket. It writes no ledger row ([Benchmarks](using-strands-factory.md#benchmarks)).
+
 A GitHub item's session id is `gh-<owner>-<repo>-<h8>-<kind>-<number>`, lowercased, where `h8` is the first 8 hex characters of the SHA-256 of the lowercased `owner/repo`. The digest keeps repositories whose names hyphenate alike, such as `acme/labs-tool` and `acme-labs/tool`, in separate sessions. An item whose session predates `h8` starts a fresh session.
 
 ## Where state lives
@@ -61,6 +63,7 @@ A GitHub item's session id is `gh-<owner>-<repo>-<h8>-<kind>-<number>`, lowercas
 | Session summaries, read by session search | AgentCore Memory, `/summaries/<actor>/<session>` | Fails open: search falls back to keywords over recent runs |
 | Run ledger, work products, dedup, mention log | DynamoDB | Ledger writes alarm on failure |
 | People directory | DynamoDB, read only by the ingresses | Fails closed |
+| Benchmark tasks, versions, runs, and artifacts | DynamoDB benchmarks table, plus the session bucket under `benchmarks/` and `benchmark-runs/` | Written by the agent runtime's capture and the dashboard API; the sandbox has no grant |
 | Schedules and revisions | DynamoDB, plus one EventBridge schedule per job | The table wins at fire time. Every job belongs to the team, and a run can schedule more work ([Schedule work](using-strands-factory.md#schedule-work)) |
 | Check jobs | The schedules table (a job with a `check`), plus its own EventBridge schedule | A firing runs the check in the check runner; a wake-up resumes the arming conversation as its requester and waits while it is busy ([Wait for something](using-strands-factory.md#wait-for-something)). The retired watcher's table is kept only to convert its watches |
 
@@ -70,7 +73,7 @@ The snapshot holds what the context manager kept: old turns are summarized, and 
 
 Strands Factory reduces privilege at each hop. It does not make prompt injection impossible. Review who can invoke a deployment and which repositories it may write to before you give it a write token.
 
-- **Who may call** is decided outside the agent. The ingress Lambdas, the dashboard API among them, hold the only read grant on the people directory (`dynamodb:Query` on its indexes), and the table's name is not in the agent's config. The dashboard API uses it only to find the caller's person ([Portal and CLI users](security.md#portal-and-cli-users)). Nothing the model runs can read or edit the allow-lists.
+- **Who may call** is decided outside the agent. The ingress Lambdas, the dashboard API among them, hold the only read grant on the people directory (`dynamodb:Query` on its indexes), and the table's name is not in the agent's config. The dashboard API uses it only to find the caller's person and that person's `portal_admin` flag ([Portal and CLI users](security.md#portal-and-cli-users)). Nothing the model runs can read or edit the allow-lists.
 - **Where it may write** is the managed repositories list, enforced per call in `use_github`: a REST write by its path, a GraphQL write only through a listed mutation whose target resolves to a managed repository, and an unresolved target is refused. Every write is attributed to the bot account. A fork of a managed repository lands only in the bot account.
 - **What runs commands** is the sandbox, whose role has no secret, session, ledger, or memory permissions and no copy of the agent's GitHub token.
 - **What it can tell Slack** is limited to the thread that started the run.
@@ -92,9 +95,10 @@ Paths are relative to this folder.
 | `harness/src/strandly/serve/` | CLI, MCP, AgentCore entrypoint, deploy and provision commands |
 | `harness/src/strandly/ops/` | Ingress, scheduler, check-runner, and monitoring Lambdas (stdlib and boto3 only; the check runner adds Monty) |
 | `harness/src/strandly/skills/` | Packaged skills |
+| `harness/src/strandly/bench/` | Benchmark capture: eligibility, test path rules, prompt, store, validation |
 | `cli/src/strandly_cli/` | Client CLI and `strands-factory cli build` (no harness imports) |
 | `cli/strandly-mcp/` | Thin MCP client library and package |
-| `dashboard/` | Portal (`web-next`) and its read API |
+| `dashboard/` | Portal (`web-next`) and its API (sessions, chat, uploads, benchmarks; schedules have their own Lambda) |
 | `infra/` | CDK app and stacks |
 | `sandbox/` | Sandbox image |
 

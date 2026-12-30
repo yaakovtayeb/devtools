@@ -87,6 +87,25 @@ def test_a_hand_written_admin_flag_is_not_an_admin(store):
     assert handler.route(event, None, Invoker(), people=directory, bench=store)[0] == 403
 
 
+def test_a_direct_invoke_naming_an_admin_is_not_an_admin(store):
+    # A direct Lambda invoke names its person by header, which IAM alone vouches for: admin
+    # writes need the person bound to a verified Cognito sub.
+    event = _evt("/api/benchmarks", method="POST")
+    event["headers"] = {"X-Strandly-Person": "github:octocat"}
+    event["body"] = json.dumps({"items": [{"repo": REPO, "pr_number": 11}]})
+    assert handler.is_direct_invoke(event)
+    directory = people.PeopleDirectory(FakeDynamo([ADMIN_ROW]), "people")
+    invoker = Invoker()
+    assert handler.route(event, None, invoker, people=directory, bench=store) == (
+        403, {"error": "portal admins only"},
+    )
+    assert invoker.sent == [] and store.table.items == {}
+    read = _evt("/api/benchmarks")
+    read["headers"] = {"X-Strandly-Person": "github:octocat"}
+    status, body = handler.route(read, None, invoker, people=directory, bench=store)
+    assert status == 200 and body["viewer"]["is_admin"] is False
+
+
 def test_create_queues_versions_and_starts_one_capture_each(store):
     invoker = Invoker()
     status, body = _call(

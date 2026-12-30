@@ -114,7 +114,7 @@ The Monitoring stack creates these alarms, named `<name>-<env>-<alarm>`:
 | `check-runner-errors` | The check-runner Lambda errored three or more times in 15 minutes |
 | `check-errors` | Ten or more checks or wake-up launches failed in 15 minutes |
 | `schedules-dead-letters` | EventBridge Scheduler could not deliver a job's fire to the invoker (the schedules dead-letter queue has a message) |
-| `stuck-runs` | Runs have been in progress past the threshold (30 minutes by default) |
+| `stuck-runs` | A run-ledger row has been `running` longer than the 8-hour session maximum (480 minutes by default; `-c stuck_run_minutes` overrides it), so its run is gone |
 | `ledger-write-failed`, `ledger-throttle` | The run ledger is rejecting or throttling writes |
 | `tool-errors` | Tool calls fail at a high rate |
 | `work-product-parse-rate` | Runs produce work products the API cannot parse |
