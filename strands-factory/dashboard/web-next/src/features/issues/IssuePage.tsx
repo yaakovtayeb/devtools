@@ -19,7 +19,6 @@ import {
   ScrollArea,
   Stack,
   Text,
-  Textarea,
   TextInput,
   Title,
   Tooltip,
@@ -40,6 +39,7 @@ import {
 import { useNavigate, useParams } from "react-router-dom";
 import { useApi } from "../../api/ApiContext";
 import { Markdown } from "../../components/Markdown";
+import { MentionTextarea } from "../../components/MentionTextarea";
 import { NoTokenState } from "../../components/NoTokenState";
 import { EmptyBlock, ErrorBlock, LoadingBlock } from "../../components/StateBlock";
 import { useGitHub } from "../../github/GitHubContext";
@@ -461,12 +461,14 @@ export function IssuePage() {
 
           <Paper p="md">
             <Stack gap="sm">
-              <Textarea
+              <MentionTextarea
                 autosize
                 minRows={3}
-                placeholder={viewer ? `Comment as ${viewer.login}…` : "Comment…"}
+                placeholder={viewer ? `Comment as ${viewer.login}… (type @ to mention)` : "Comment… (type @ to mention)"}
                 value={draft}
-                onChange={(e) => setDraft(e.currentTarget.value)}
+                onChange={setDraft}
+                repo={repo}
+                client={unavailable ? null : client}
                 aria-label="Comment"
               />
               <Group justify="flex-end">
